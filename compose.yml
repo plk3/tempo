@@ -1,0 +1,84 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: apppass
+      POSTGRES_DB: appdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  
+  db-init:
+    image: postgres:16
+    depends_on:
+      - postgres
+    environment:
+      PGPASSWORD: apppass
+    command:
+      - bash
+      - -c
+      - >
+        until pg_isready -h postgres -U appuser; do sleep 1; done &&
+        psql -h postgres -U appuser -d appdb
+        -c "CREATE SCHEMA IF NOT EXISTS temporal;"
+        -c "CREATE SCHEMA IF NOT EXISTS temporal_visibility;"
+        -c "CREATE SCHEMA IF NOT EXISTS pocketbase;"
+    restart: "no"
+
+
+  # ---- Temporal ----
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    ports:
+    - "7233:7233"
+    depends_on:
+      - postgres
+    environment:
+      # ★ driver 名は固定
+      DB: postgres12
+
+      POSTGRES_SEEDS: postgres
+      DB_PORT: 5432
+
+      POSTGRES_USER: appuser
+      POSTGRES_PWD: apppass
+
+      # ★ 物理DB名（必須）
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+
+  temporal-ui:
+    image: temporalio/ui:2.40.1
+    container_name: temporal-ui
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "8080:8080"
+
+  # ---- PocketBase ----
+  pocketbase:
+    image: nxtgencat/pocketbase:latest
+    container_name: pocketbase
+    depends_on:
+      - postgres
+    volumes:
+      - pb_data:/pb_data
+    command: >
+      serve
+      --http=0.0.0.0:8090
+      --dir=/pb_data
+    environment:
+      PB_DATABASE_URL: postgres://appuser:apppass@postgres:5432/appdb?sslmode=disable&search_path=pocketbase
+    ports:
+      - "8090:8090"
+
+volumes:
+  pgdata:
+  pb_data:
